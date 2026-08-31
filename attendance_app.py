@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import re
@@ -6,217 +5,266 @@ from collections import Counter
 import io
 import difflib
 
-st.set_page_config(page_title="考勤表汇总工具", layout="wide")
+# 1. 页面全局基础配置：设置图标、开启宽屏，并默认展开侧边栏
+st.set_page_config(page_title="考勤表自动汇总系统", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
 
-st.title("考勤表汇总工具")
-st.caption("支持中方考勤与中澳混合考勤数据的一键清洗与汇总")
+# 2. 注入自定义 CSS 美化界面，屏蔽默认UI，并固定右下角开发者署名
+st.markdown("""
+<style>
+    /* 隐藏右上角默认菜单和底部默认水印 */
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    header {visibility: hidden;}
+    
+    /* 优化整体上方留白 */
+    .block-container {
+        padding-top: 2.5rem;
+    }
 
-# 1. 基础信息填写
-st.markdown("### 1. 基础信息")
+    /* 固定在右下角的开发者信息 */
+    .developer-footer {
+        position: fixed;
+        bottom: 20px;
+        right: 20px;
+        text-align: right;
+        font-size: 13px;
+        color: #9CA3AF;
+        font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        line-height: 1.6;
+        z-index: 100;
+        background-color: rgba(255, 255, 255, 0.7);
+        padding: 5px 10px;
+        border-radius: 5px;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# 3. 头部标题设计
+st.title("📊 考勤表自动汇总系统")
+st.markdown("<p style='color:#6B7280; margin-bottom:1rem;'>支持中方单模块及中澳混合考勤数据的一键清洗、核对与结构化输出。</p>", unsafe_allow_html=True)
+
+# 4. 侧边栏：放置基础配置信息，保持主界面清爽
+with st.sidebar:
+    st.header("⚙️ 全局参数配置")
+    st.markdown("---")
+    week_input = st.text_input("📍 当前周次", placeholder="例如：第十周")
+    grade_input = st.text_input("🎓 所属年级", placeholder="例如：24级")
+    
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.subheader("🛠️ 业务规则选择")
+    mode = st.radio(
+        "请选择考勤表情况：",
+        ("情况一：需汇总考勤表均是中方考勤", "情况二：需汇总考勤表是中方+澳方考勤"),
+        help="系统将根据所选情况，自动切换缺勤与旷课的折算规则。"
+    )
+    
+    st.markdown("---")
+    st.caption("✨ 操作指引：\n1. 在此处确认周次、年级与汇总规则。\n2. 在右侧主页面上传所需 Excel 数据表。\n3. 点击底部按钮生成报表。")
+
+# 5. 主页面区域：数据上传
+st.subheader("📁 业务数据上传区")
+
+# 核心上传区突出显示
+attendance_files = st.file_uploader("📥 上传原始考勤表 (可多选，必填项)", accept_multiple_files=True, type=['xlsx', 'xls'], help="命名需均为'xx日国教xx专业xx班xx课'")
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# 辅助上传区使用分栏排版
+st.markdown("##### 📎 辅助核对配置名单 (选填)")
 col1, col2 = st.columns(2)
 with col1:
-    week_input = st.text_input("请输入周次", placeholder="例如：第十周")
+    st.info("💡 **学生会任职匹配**：上传后将在汇总表中自动挂载所属部门。")
+    su_file = st.file_uploader("上传最新学生会名单", type=['xlsx', 'xls'])
 with col2:
-    grade_input = st.text_input("请输入年级", placeholder="例如：24级")
+    st.info("💡 **班级花名册核对**：上传后将自动纠错日常考勤表中的错别字。")
+    roster_file = st.file_uploader("上传该级所有班级名单", type=['xlsx', 'xls'])
 
-# 2. 模式选择
-st.markdown("### 2. 汇总模式")
-mode = st.radio(
-    "请选择考勤表情况",
-    ("情况一：需汇总考勤表均是中方考勤", "情况二：需汇总考勤表是中方+澳方考勤")
-)
+st.divider() # 视觉分割线
 
-# 3. 文件上传区
-st.markdown("### 3. 数据上传")
-attendance_files = st.file_uploader("上传考勤表 (可多选，命名需均为'xx日国教xx专业xx班xx课')", accept_multiple_files=True, type=['xlsx', 'xls'])
-
-col3, col4 = st.columns(2)
-with col3:
-    su_file = st.file_uploader("在此处上传学生会相关人员最新名单", type=['xlsx', 'xls'], help="用于自动匹配学生会部门。名单中需包含'姓名'和'部门'列")
-with col4:
-    roster_file = st.file_uploader("在此处上传该级所有班级名单", type=['xlsx', 'xls'], help="用于核对名字书写是否有错误。名单中需包含'姓名'和'班级'列")
-
-# 核心处理逻辑
-if st.button("开始汇总", type="primary"):
+# 6. 核心处理逻辑区 (代码核心逻辑保持不变)
+if st.button("🚀 开始清洗并生成汇总表", type="primary", use_container_width=True):
+    # 增加体验感：拦截报错提示移至顶部，运行使用 spinner
     if not attendance_files:
-        st.warning("请上传至少一份考勤表！")
+        st.error("⚠️ 尚未检测到考勤表，请上传至少一份考勤文件！", icon="🚨")
         st.stop()
     if not week_input or not grade_input:
-        st.warning("请填写周次和年级！")
+        st.error("⚠️ 请在左侧面板填写完整「周次」和「年级」信息！", icon="🚨")
         st.stop()
 
-    # 解析花名册，建立正确姓名库
-    valid_names = {}
-    if roster_file:
-        try:
-            roster_df = pd.read_excel(roster_file)
-            name_col = [c for c in roster_df.columns if '名' in c][0]
-            class_col = [c for c in roster_df.columns if '班' in c][0]
-            # 严格剔除姓名为空的行，防止漏掉或误读有效数据
-            for _, row in roster_df.dropna(subset=[name_col]).iterrows():
-                valid_names[str(row[name_col]).strip()] = str(row[class_col]).strip()
-        except Exception as e:
-            st.error(f"解析班级名单出错，请确保表头包含'姓名'和'班级'列: {e}")
-            
-    # 解析学生会名单，建立精准的 姓名-部门 映射
-    su_dict = {}
-    if su_file:
-        try:
-            su_df = pd.read_excel(su_file)
-            name_col = [c for c in su_df.columns if '名' in c][0]
-            dept_col = [c for c in su_df.columns if '部' in c][0]
-            for _, row in su_df.dropna(subset=[name_col, dept_col]).iterrows():
-                su_dict[str(row[name_col]).strip()] = str(row[dept_col]).strip()
-        except Exception as e:
-            st.error(f"解析学生会名单出错，请确保表头包含'姓名'和'部门'列: {e}")
+    with st.spinner("系统正在进行数据清洗与交叉核对，请稍候..."):
+        # 解析花名册，建立正确姓名库
+        valid_names = {}
+        if roster_file:
+            try:
+                roster_df = pd.read_excel(roster_file)
+                name_col = [c for c in roster_df.columns if '名' in c][0]
+                class_col = [c for c in roster_df.columns if '班' in c][0]
+                for _, row in roster_df.dropna(subset=[name_col]).iterrows():
+                    valid_names[str(row[name_col]).strip()] = str(row[class_col]).strip()
+            except Exception as e:
+                st.error(f"解析班级名单出错，请确保表头包含'姓名'和'班级'列: {e}")
+                
+        # 解析学生会名单，建立精准的 姓名-部门 映射
+        su_dict = {}
+        if su_file:
+            try:
+                su_df = pd.read_excel(su_file)
+                name_col = [c for c in su_df.columns if '名' in c][0]
+                dept_col = [c for c in su_df.columns if '部' in c][0]
+                for _, row in su_df.dropna(subset=[name_col, dept_col]).iterrows():
+                    su_dict[str(row[name_col]).strip()] = str(row[dept_col]).strip()
+            except Exception as e:
+                st.error(f"解析学生会名单出错，请确保表头包含'姓名'和'部门'列: {e}")
 
-    summary_data = {}
-    
-    # 姓名纠错匹配函数
-    def get_correct_name(raw_name):
-        raw_name = str(raw_name).strip()
-        if not valid_names:
-            return raw_name
-        if raw_name in valid_names:
-            return raw_name
-        # 允许一定程度的容错匹配
-        matches = difflib.get_close_matches(raw_name, valid_names.keys(), n=1, cutoff=0.7)
-        return matches[0] if matches else raw_name
+        summary_data = {}
+        
+        # 姓名纠错匹配函数
+        def get_correct_name(raw_name):
+            raw_name = str(raw_name).strip()
+            if not valid_names:
+                return raw_name
+            if raw_name in valid_names:
+                return raw_name
+            matches = difflib.get_close_matches(raw_name, valid_names.keys(), n=1, cutoff=0.7)
+            return matches[0] if matches else raw_name
 
-    for file in attendance_files:
-        filename = file.name
-        # 提取日期 (例如: 5.28)
-        date_match = re.search(r'(\d{1,2}\.\d{1,2})', filename)
-        file_date = date_match.group(1) if date_match else "未知日期"
-        
-        try:
-            df = pd.read_excel(file)
-        except Exception as e:
-            st.error(f"读取文件 {filename} 失败: {e}")
-            continue
+        for file in attendance_files:
+            filename = file.name
+            date_match = re.search(r'(\d{1,2}\.\d{1,2})', filename)
+            file_date = date_match.group(1) if date_match else "未知日期"
             
-        df = df.dropna(how='all')
+            try:
+                df = pd.read_excel(file)
+            except Exception as e:
+                st.error(f"读取文件 {filename} 失败: {e}")
+                continue
+                
+            df = df.dropna(how='all')
 
-        # 动态判定表格类型：如果包含“签到状态”且选择了情况二，则按澳方逻辑处理
-        is_aus = ('签到状态' in df.columns or '签到' in "".join(df.columns)) and "情况二" in mode
-        
-        name_cols = [c for c in df.columns if '名' in c]
-        if not name_cols:
-            continue
-        name_col = name_cols[0]
-        
-        for _, row in df.dropna(subset=[name_col]).iterrows():
-            raw_name = row[name_col]
-            name = get_correct_name(raw_name)
+            is_aus = ('签到状态' in df.columns or '签到' in "".join(df.columns)) and "情况二" in mode
             
-            if name not in summary_data:
-                summary_data[name] = {
-                    "班级": valid_names.get(name, ""),
-                    "累计次数": 0,
-                    "累计课时": 0,
-                    "缺勤日期": set(),
-                    "旷课日期": set(),
-                    "课程列表": [],
-                    "部门": su_dict.get(name, "") # 严格按照上传字典映射
-                }
+            name_cols = [c for c in df.columns if '名' in c]
+            if not name_cols:
+                continue
+            name_col = name_cols[0]
             
-            record = summary_data[name]
-            
-            if is_aus:
-                # 【澳方逻辑】
-                status = str(row.get('签到状态', '')).strip()
-                course = str(row.get('课程名称', '未知课程')).strip()
-                if '缺勤' in status:
-                    record["累计次数"] += 2
-                    record["累计课时"] += 4
-                    record["缺勤日期"].add(file_date)
-                    record["课程列表"].append(course)
-                elif '旷课' in status:
-                    record["累计次数"] += 1
-                    record["累计课时"] += 2
+            for _, row in df.dropna(subset=[name_col]).iterrows():
+                raw_name = row[name_col]
+                name = get_correct_name(raw_name)
+                
+                if name not in summary_data:
+                    summary_data[name] = {
+                        "班级": valid_names.get(name, ""),
+                        "累计次数": 0,
+                        "累计课时": 0,
+                        "缺勤日期": set(),
+                        "旷课日期": set(),
+                        "课程列表": [],
+                        "部门": su_dict.get(name, "")
+                    }
+                
+                record = summary_data[name]
+                
+                if is_aus:
+                    status = str(row.get('签到状态', '')).strip()
+                    course = str(row.get('课程名称', '未知课程')).strip()
+                    if '缺勤' in status:
+                        record["累计次数"] += 2
+                        record["累计课时"] += 4
+                        record["缺勤日期"].add(file_date)
+                        record["课程列表"].append(course)
+                    elif '旷课' in status:
+                        record["累计次数"] += 1
+                        record["累计课时"] += 2
+                        record["旷课日期"].add(file_date)
+                        record["课程列表"].append(course)
+                else:
+                    course_cols = [c for c in df.columns if '课程' in c]
+                    course = str(row[course_cols[0]]).strip() if course_cols else "未知课程"
+                    
+                    times = int(row.get('旷课次数', 1)) if '旷课次数' in df.columns and pd.notna(row['旷课次数']) else 1
+                    hours = int(row.get('旷课课时', 2)) if '旷课课时' in df.columns and pd.notna(row['旷课课时']) else 2
+                    
+                    record["累计次数"] += times
+                    record["累计课时"] += hours
                     record["旷课日期"].add(file_date)
                     record["课程列表"].append(course)
-            else:
-                # 【中方逻辑】均记作旷课，2课时1次
-                course_cols = [c for c in df.columns if '课程' in c]
-                course = str(row[course_cols[0]]).strip() if course_cols else "未知课程"
-                
-                # 尝试从原表中读取次数和课时，若没有则默认 1次 2课时
-                times = int(row.get('旷课次数', 1)) if '旷课次数' in df.columns and pd.notna(row['旷课次数']) else 1
-                hours = int(row.get('旷课课时', 2)) if '旷课课时' in df.columns and pd.notna(row['旷课课时']) else 2
-                
-                record["累计次数"] += times
-                record["累计课时"] += hours
-                record["旷课日期"].add(file_date)
-                record["课程列表"].append(course)
-                
-                # 若花名册未上传，尝试从当前表格补全班级信息
-                if not record["班级"]:
-                    class_cols = [c for c in df.columns if '班' in c]
-                    if class_cols:
-                        record["班级"] = str(row[class_cols[0]]).strip()
+                    
+                    if not record["班级"]:
+                        class_cols = [c for c in df.columns if '班' in c]
+                        if class_cols:
+                            record["班级"] = str(row[class_cols[0]]).strip()
 
-    # 数据格式化为最终表
-    final_list = []
-    idx = 1
-    for name, data in summary_data.items():
-        if data["累计次数"] == 0:
-            continue
-        
-        # 课程排重统计 (转为 课程*n 格式)
-        course_counts = Counter(data["课程列表"])
-        course_strs = [f"{c}*{count}" if count > 1 else c for c, count in course_counts.items()]
-        course_display = "\n".join(course_strs)
-        
-        final_list.append({
-            "序号": idx,
-            "姓名": name,
-            "班级": data["班级"],
-            "累计次数": data["累计次数"],
-            "累计课时": data["累计课时"],
-            "缺勤日期": "、".join(sorted(list(data["缺勤日期"]))),
-            "旷课日期": "、".join(sorted(list(data["旷课日期"]))),
-            "课程": course_display,
-            "部门": data["部门"]
-        })
-        idx += 1
-        
-    if not final_list:
-        st.info("所上传的考勤表中未检测到缺勤/旷课数据。")
-        st.stop()
-
-    final_df = pd.DataFrame(final_list)
-    st.success("汇总完成！请预览：")
-    st.dataframe(final_df)
-    
-    # 导出到内存以便下载
-    output = io.BytesIO()
-    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        final_df.to_excel(writer, index=False, sheet_name='汇总表')
-        # 样式美化
-        workbook = writer.book
-        worksheet = writer.sheets['汇总表']
-        wrap_format = workbook.add_format({'text_wrap': True, 'align': 'center', 'valign': 'vcenter'})
-        header_format = workbook.add_format({'bold': True, 'bg_color': '#D9E1F2', 'align': 'center', 'border': 1})
-        
-        # 应用表头样式
-        for col_num, value in enumerate(final_df.columns.values):
-            worksheet.write(0, col_num, value, header_format)
+        final_list = []
+        idx = 1
+        for name, data in summary_data.items():
+            if data["累计次数"] == 0:
+                continue
             
-        # 调整列宽
-        worksheet.set_column('A:A', 8, wrap_format)
-        worksheet.set_column('B:C', 15, wrap_format)
-        worksheet.set_column('D:E', 12, wrap_format)
-        worksheet.set_column('F:G', 18, wrap_format)
-        worksheet.set_column('H:H', 30, wrap_format)
-        worksheet.set_column('I:I', 15, wrap_format)
+            course_counts = Counter(data["课程列表"])
+            course_strs = [f"{c}*{count}" if count > 1 else c for c, count in course_counts.items()]
+            course_display = "\n".join(course_strs)
+            
+            final_list.append({
+                "序号": idx,
+                "姓名": name,
+                "班级": data["班级"],
+                "累计次数": data["累计次数"],
+                "累计课时": data["累计课时"],
+                "缺勤日期": "、".join(sorted(list(data["缺勤日期"]))),
+                "旷课日期": "、".join(sorted(list(data["旷课日期"]))),
+                "课程": course_display,
+                "部门": data["部门"]
+            })
+            idx += 1
+            
+        if not final_list:
+            st.info("☑️ 所上传的考勤表中未检测到缺勤或旷课数据。")
+            st.stop()
+
+        final_df = pd.DataFrame(final_list)
+        st.success("✅ 数据处理完毕！最终汇总表已生成如下：")
+        st.dataframe(final_df, use_container_width=True)
         
-    output.seek(0)
-    
-    out_filename = f"{week_input}{grade_input}考勤汇总表.xlsx"
-    st.download_button(
-        label="📥 下载最终汇总表 (Excel)",
-        data=output,
-        file_name=out_filename,
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+            final_df.to_excel(writer, index=False, sheet_name='汇总表')
+            workbook = writer.book
+            worksheet = writer.sheets['汇总表']
+            wrap_format = workbook.add_format({'text_wrap': True, 'align': 'center', 'valign': 'vcenter'})
+            header_format = workbook.add_format({'bold': True, 'bg_color': '#E2E8F0', 'align': 'center', 'border': 1, 'font_color': '#1E293B'})
+            
+            for col_num, value in enumerate(final_df.columns.values):
+                worksheet.write(0, col_num, value, header_format)
+                
+            worksheet.set_column('A:A', 8, wrap_format)
+            worksheet.set_column('B:C', 15, wrap_format)
+            worksheet.set_column('D:E', 12, wrap_format)
+            worksheet.set_column('F:G', 18, wrap_format)
+            worksheet.set_column('H:H', 30, wrap_format)
+            worksheet.set_column('I:I', 15, wrap_format)
+            
+        output.seek(0)
+        
+        out_filename = f"{week_input}{grade_input}考勤汇总表.xlsx"
+        
+        # 居中显示下载大按钮
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.download_button(
+            label="⬇️ 导出 Excel 格式汇总表",
+            data=output,
+            file_name=out_filename,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary"
+        )
+
+# 7. 渲染底部开发者署名 HTML
+st.markdown(
+    """
+    <div class="developer-footer">
+        开发者：马硕泽<br>
+        若有任何bug请联系马硕泽进行修复
+    </div>
+    """,
+    unsafe_allow_html=True
+)
