@@ -5,72 +5,72 @@ from collections import Counter
 import io
 import difflib
 
-# 1. 页面全局基础配置：设置图标、开启宽屏，并默认展开侧边栏
-st.set_page_config(page_title="考勤表自动汇总系统", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
+# 1. 页面全局基础配置
+st.set_page_config(page_title="考勤表自动汇总系统", page_icon="📊", layout="wide")
 
-# 2. 注入自定义 CSS 美化界面，屏蔽默认UI，并固定右下角开发者署名
+# 2. 注入自定义 CSS 美化界面，底部正中固定开发者署名
 st.markdown("""
 <style>
-    /* 隐藏右上角默认菜单和底部默认水印 */
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
     header {visibility: hidden;}
     
-    /* 优化整体上方留白 */
     .block-container {
         padding-top: 2.5rem;
+        padding-bottom: 100px; /* 给底部署名留出空间 */
     }
 
-    /* 固定在右下角的开发者信息 */
+    /* 居中固定在底部的开发者信息 */
     .developer-footer {
         position: fixed;
         bottom: 20px;
-        right: 20px;
-        text-align: right;
+        left: 50%;
+        transform: translateX(-50%);
+        text-align: center;
         font-size: 13px;
         color: #9CA3AF;
         font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
         line-height: 1.6;
         z-index: 100;
-        background-color: rgba(255, 255, 255, 0.7);
-        padding: 5px 10px;
-        border-radius: 5px;
+        background-color: rgba(255, 255, 255, 0.9);
+        padding: 8px 16px;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0,0,0,0.05);
     }
 </style>
 """, unsafe_allow_html=True)
 
-# 3. 头部标题设计
 st.title("📊 考勤表自动汇总系统")
 st.markdown("<p style='color:#6B7280; margin-bottom:1rem;'>支持中方单模块及中澳混合考勤数据的一键清洗、核对与结构化输出。</p>", unsafe_allow_html=True)
 
-# 4. 侧边栏：放置基础配置信息，保持主界面清爽
-with st.sidebar:
-    st.header("⚙️ 全局参数配置")
-    st.markdown("---")
-    week_input = st.text_input("📍 当前周次", placeholder="例如：第十周")
-    grade_input = st.text_input("🎓 所属年级", placeholder="例如：24级")
+# 3. 基础信息区域：使用带有下拉箭头的折叠面板
+with st.expander("汇总前基本信息", expanded=True):
+    col_a, col_b = st.columns(2)
+    with col_a:
+        week_input = st.text_input("📍 当前周次", placeholder="例如：第十周")
+    with col_b:
+        grade_input = st.text_input("🎓 所属年级", placeholder="例如：24级")
     
     st.markdown("<br>", unsafe_allow_html=True)
-    st.subheader("🛠️ 业务规则选择")
+    # index=None 让它默认不勾选任何项，强制用户主动选择
     mode = st.radio(
         "请选择考勤表情况：",
         ("情况一：需汇总考勤表均是中方考勤", "情况二：需汇总考勤表是中方+澳方考勤"),
+        index=None, 
         help="系统将根据所选情况，自动切换缺勤与旷课的折算规则。"
     )
-    
-    st.markdown("---")
-    st.caption("✨ 操作指引：\n1. 在此处确认周次、年级与汇总规则。\n2. 在右侧主页面上传所需 Excel 数据表。\n3. 点击底部按钮生成报表。")
 
-# 5. 主页面区域：数据上传
-st.subheader("📁 业务数据上传区")
+# 4. 主页面区域：数据上传
+st.subheader("📁 考勤数据上传区")
 
-# 核心上传区突出显示
-attendance_files = st.file_uploader("📥 上传原始考勤表 (可多选，必填项)", accept_multiple_files=True, type=['xlsx', 'xls'], help="命名需均为'xx日国教xx专业xx班xx课'")
+# 将命名要求明文高亮显示
+st.info("⚠️ **必须遵守的命名要求**：上传的考勤表命名需均为 `xx日国教xx专业xx班xx课`（系统将自动从中提取缺勤日期）。")
+attendance_files = st.file_uploader("📥 上传原始考勤表 (可多选，必填项)", accept_multiple_files=True, type=['xlsx', 'xls'])
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-# 辅助上传区使用分栏排版
-st.markdown("##### 📎 辅助核对配置名单 (选填)")
+# 辅助上传区
+st.markdown("##### 📎 辅助核对名单 (必填)")
 col1, col2 = st.columns(2)
 with col1:
     st.info("💡 **学生会任职匹配**：上传后将在汇总表中自动挂载所属部门。")
@@ -79,42 +79,46 @@ with col2:
     st.info("💡 **班级花名册核对**：上传后将自动纠错日常考勤表中的错别字。")
     roster_file = st.file_uploader("上传该级所有班级名单", type=['xlsx', 'xls'])
 
-st.divider() # 视觉分割线
+st.divider()
 
-# 6. 核心处理逻辑区 (代码核心逻辑保持不变)
+# 5. 核心处理逻辑区
 if st.button("🚀 开始清洗并生成汇总表", type="primary", use_container_width=True):
-    # 增加体验感：拦截报错提示移至顶部，运行使用 spinner
-    if not attendance_files:
-        st.error("⚠️ 尚未检测到考勤表，请上传至少一份考勤文件！", icon="🚨")
+    # 增加前置拦截逻辑，任何一项没填都不往下执行
+    if not mode:
+        st.error("⚠️ 请先在「汇总前基本信息」中选择考勤表情况！", icon="🚨")
         st.stop()
     if not week_input or not grade_input:
-        st.error("⚠️ 请在左侧面板填写完整「周次」和「年级」信息！", icon="🚨")
+        st.error("⚠️ 请在「汇总前基本信息」中填写完整的「周次」和「年级」！", icon="🚨")
+        st.stop()
+    if not attendance_files:
+        st.error("⚠️ 尚未检测到考勤表，请在考勤数据上传区上传至少一份文件！", icon="🚨")
+        st.stop()
+    if not su_file or not roster_file:
+        st.error("⚠️ 辅助核对名单（学生会名单、班级名单）目前均为必填项，请上传完整！", icon="🚨")
         st.stop()
 
     with st.spinner("系统正在进行数据清洗与交叉核对，请稍候..."):
         # 解析花名册，建立正确姓名库
         valid_names = {}
-        if roster_file:
-            try:
-                roster_df = pd.read_excel(roster_file)
-                name_col = [c for c in roster_df.columns if '名' in c][0]
-                class_col = [c for c in roster_df.columns if '班' in c][0]
-                for _, row in roster_df.dropna(subset=[name_col]).iterrows():
-                    valid_names[str(row[name_col]).strip()] = str(row[class_col]).strip()
-            except Exception as e:
-                st.error(f"解析班级名单出错，请确保表头包含'姓名'和'班级'列: {e}")
+        try:
+            roster_df = pd.read_excel(roster_file)
+            name_col = [c for c in roster_df.columns if '名' in c][0]
+            class_col = [c for c in roster_df.columns if '班' in c][0]
+            for _, row in roster_df.dropna(subset=[name_col]).iterrows():
+                valid_names[str(row[name_col]).strip()] = str(row[class_col]).strip()
+        except Exception as e:
+            st.error(f"解析班级名单出错，请确保表头包含'姓名'和'班级'列: {e}")
                 
         # 解析学生会名单，建立精准的 姓名-部门 映射
         su_dict = {}
-        if su_file:
-            try:
-                su_df = pd.read_excel(su_file)
-                name_col = [c for c in su_df.columns if '名' in c][0]
-                dept_col = [c for c in su_df.columns if '部' in c][0]
-                for _, row in su_df.dropna(subset=[name_col, dept_col]).iterrows():
-                    su_dict[str(row[name_col]).strip()] = str(row[dept_col]).strip()
-            except Exception as e:
-                st.error(f"解析学生会名单出错，请确保表头包含'姓名'和'部门'列: {e}")
+        try:
+            su_df = pd.read_excel(su_file)
+            name_col = [c for c in su_df.columns if '名' in c][0]
+            dept_col = [c for c in su_df.columns if '部' in c][0]
+            for _, row in su_df.dropna(subset=[name_col, dept_col]).iterrows():
+                su_dict[str(row[name_col]).strip()] = str(row[dept_col]).strip()
+        except Exception as e:
+            st.error(f"解析学生会名单出错，请确保表头包含'姓名'和'部门'列: {e}")
 
         summary_data = {}
         
@@ -248,7 +252,6 @@ if st.button("🚀 开始清洗并生成汇总表", type="primary", use_containe
         
         out_filename = f"{week_input}{grade_input}考勤汇总表.xlsx"
         
-        # 居中显示下载大按钮
         st.markdown("<br>", unsafe_allow_html=True)
         st.download_button(
             label="⬇️ 导出 Excel 格式汇总表",
@@ -258,7 +261,7 @@ if st.button("🚀 开始清洗并生成汇总表", type="primary", use_containe
             type="primary"
         )
 
-# 7. 渲染底部开发者署名 HTML
+# 6. 渲染底部正中开发者署名
 st.markdown(
     """
     <div class="developer-footer">
