@@ -1,3 +1,47 @@
+
+import streamlit as st
+import pandas as pd
+import re
+from collections import Counter
+import io
+import difflib
+
+st.set_page_config(page_title="考勤表汇总工具", layout="wide")
+
+st.title("考勤表汇总工具")
+st.caption("支持中方考勤与中澳混合考勤数据的一键清洗与汇总")
+
+# 1. 基础信息填写
+st.markdown("### 1. 基础信息")
+col1, col2 = st.columns(2)
+with col1:
+    week_input = st.text_input("请输入周次", placeholder="例如：第十周")
+with col2:
+    grade_input = st.text_input("请输入年级", placeholder="例如：24级")
+
+# 2. 模式选择
+st.markdown("### 2. 汇总模式")
+mode = st.radio(
+    "请选择考勤表情况",
+    ("情况一：需汇总考勤表均是中方考勤", "情况二：需汇总考勤表是中方+澳方考勤")
+)
+
+# 3. 文件上传区
+st.markdown("### 3. 数据上传")
+attendance_files = st.file_uploader("上传考勤表 (可多选，命名需均为'xx日国教xx专业xx班xx课')", accept_multiple_files=True, type=['xlsx', 'xls'])
+
+col3, col4 = st.columns(2)
+with col3:
+    su_file = st.file_uploader("在此处上传学生会相关人员最新名单", type=['xlsx', 'xls'], help="用于自动匹配学生会部门。名单中需包含'姓名'和'部门'列")
+with col4:
+    roster_file = st.file_uploader("在此处上传该级所有班级名单", type=['xlsx', 'xls'], help="用于核对名字书写是否有错误。名单中需包含'姓名'和'班级'列")
+
+# 核心处理逻辑
+if st.button("开始汇总", type="primary"):
+    if not attendance_files:
+        st.warning("请上传至少一份考勤表！")
+        st.stop()
+    if not week_input or not grade_input:
         st.warning("请填写周次和年级！")
         st.stop()
 
